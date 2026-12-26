@@ -38,6 +38,9 @@ type SkyKey = (Night, (i32, i32), f32);
 
 struct Pieces {
     backdrop: Option<Backdrop>,
+    /// A player-chosen custom Home background picture, blurred: overrides the scene or painted
+    /// sky while set and keeps its own colours without accent tinting.
+    custom: Option<Backdrop>,
     /// A painted theme's own sky, blurred ([`frost_sky`]): its plates read this, not the scene.
     sky: Option<(SkyKey, Backdrop)>,
     /// A blur of it being made off the main thread ([`frost_sky_later`]).
@@ -77,6 +80,7 @@ const LIGHT_FLOAT: f32 = 0.94;
 thread_local! {
     static PIECES: RefCell<Pieces> = RefCell::new(Pieces {
         backdrop: None,
+        custom: None,
         sky: None,
         pending: None,
         look: Glass::default_look(),
@@ -124,8 +128,12 @@ fn solid_fill(p: &Pieces, kind: Kind) -> gpui::Hsla {
 
 impl Pieces {
     /// Plates drawn as a plain fill: the light look's, and performance mode's or an OLED theme's
-    /// (`plain`), unless the look frosts its own painted sky (Taiga's light one too).
+    /// (`plain`), unless the look frosts its own painted sky (Taiga's light one too) or a dark
+    /// custom Home background is active outside performance mode.
     fn solid(&self) -> bool {
+        if self.custom.is_some() && !self.light && !self.plain {
+            return false;
+        }
         (self.light || self.plain) && !self.look.own_sky
     }
 
@@ -134,9 +142,12 @@ impl Pieces {
         self.light && !self.look.own_sky
     }
 
-    /// The blurred picture plates sample: the painted sky's for a look that frosts it, else the
-    /// scene's.
+    /// The blurred picture plates sample: the player's custom Home background when active, else
+    /// the painted sky's for a look that frosts it, else the scene's.
     fn source(&self) -> Option<&Backdrop> {
+        if let Some(custom) = self.custom.as_ref() {
+            return Some(custom);
+        }
         if self.look.own_sky {
             self.sky.as_ref().map(|(_, b)| b)
         } else {
@@ -235,8 +246,30 @@ pub fn put_backdrop(mut backdrop: Backdrop, tint: Option<u32>) {
     backdrop.set_tint(tint);
     PIECES.with_borrow_mut(|p| {
         p.backdrop = Some(backdrop);
+        if p.custom.is_none() {
+            p.generation += 1;
+        }
+    });
+}
+
+/// Installs a pre-built blurred backdrop for a player-chosen Home background picture.
+pub fn set_custom_backdrop(backdrop: Backdrop) {
+    PIECES.with_borrow_mut(|p| {
+        p.custom = Some(backdrop);
         p.generation += 1;
     });
+}
+
+/// Clears any custom picture backdrop; returns true if one was active so the caller can ask
+/// `Scene` to restore its sunset backdrop if needed.
+pub fn clear_custom_backdrop() -> bool {
+    PIECES.with_borrow_mut(|p| {
+        if p.custom.take().is_none() {
+            return false;
+        }
+        p.generation += 1;
+        true
+    })
 }
 
 /// The accent's tint changed (the window and the blur did not): the backdrop is tinted as its
@@ -244,7 +277,7 @@ pub fn put_backdrop(mut backdrop: Backdrop, tint: Option<u32>) {
 pub fn set_backdrop_tint(tint: Option<u32>) {
     PIECES.with_borrow_mut(|p| {
         if let Some(backdrop) = p.backdrop.as_mut() {
-            if backdrop.set_tint(tint) {
+            if backdrop.set_tint(tint) && p.custom.is_none() {
                 p.generation += 1;
             }
         }
@@ -694,5 +727,23 @@ mod tests {
         let retired = PIECES.with_borrow_mut(take_retired).unwrap();
         assert_eq!(retired.len(), 2);
         assert!(PIECES.with_borrow(|p| p.pieces.is_empty() && p.retired.is_empty()));
+    }
+
+    #[test]
+    fn custom_backdrop_ignores_scene_tint_and_clears_once() {
+        let grey = image::RgbaImage::from_pixel(32, 32, image::Rgba([180, 180, 180, 255]));
+        set_custom_backdrop(Backdrop::from_image(grey, 80., 80., 0., 0., true));
+        let gen_before = PIECES.with_borrow(|p| p.generation);
+        set_backdrop_tint(Some(0xff0000));
+        let (gen_after, sample) = PIECES.with_borrow(|p| {
+            (
+                p.generation,
+                p.source().unwrap().at(false, 40., 40.),
+            )
+        });
+        assert_eq!(gen_before, gen_after);
+        assert!((sample[0] - sample[1]).abs() < 0.01 && (sample[1] - sample[2]).abs() < 0.01);
+        assert!(clear_custom_backdrop());
+        assert!(!clear_custom_backdrop());
     }
 }

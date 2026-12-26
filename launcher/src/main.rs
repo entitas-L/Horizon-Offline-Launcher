@@ -97,6 +97,7 @@ mod servers_page;
 mod setup_page;
 mod shell;
 mod shortcut_page;
+mod skin_page;
 mod specimen;
 mod sticky;
 mod switch_page;
@@ -504,6 +505,10 @@ struct Launcher {
     restyle: bool,
     /// Why the last picture for Home's background was refused.
     background_error: Option<String>,
+    /// The `(path, width, height, blur_tenths)` the glass plates' custom background backdrop was
+    /// built for, and whether a worker thread is currently building one.
+    custom_backdrop_for: Option<(std::path::PathBuf, u32, u32, u32)>,
+    custom_backdrop_building: bool,
     /// Settings' data relocation confirmation and the worker's last result.
     location_target: Option<std::path::PathBuf>,
     /// A linked data target discovered at startup, reused while the Settings page redraws.
@@ -553,6 +558,10 @@ struct Launcher {
     root_focus: FocusHandle,
     /// Microsoft accounts (accounts.json), the sign-in under way and what it last showed.
     accounts: Accounts,
+    /// The name the game made up for offline play (`horizon-player.txt`).
+    offline_name: Option<String>,
+    /// Settings > Account's skin panel (`skin_page.rs`).
+    skin: Option<skin_page::SkinPanel>,
     auth_status: HashMap<String, account::session::Status>,
     auth_progress: HashMap<String, account::session::Phase>,
     profile_heads: profile_heads::Heads,
@@ -744,6 +753,18 @@ struct Launcher {
     pushed: Option<launcher_render::Pushed>,
     /// The window's scale, as of its last frame, for art drawn outside `render`'s reach.
     scale: f32,
+}
+
+fn read_offline_name() -> Option<String> {
+    player_name(&std::fs::read_to_string(backend::game_home().join("horizon-player.txt")).ok()?)
+}
+
+fn player_name(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("name:"))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 actions!(horizon_launcher, [Quit, CloseWindow]);

@@ -996,9 +996,8 @@ impl Launcher {
         let (name, how) = self.who_plays();
         let face = self.accounts.selected().map(|a| a.uuid.clone());
         let open = self.account_menu;
-        // Signed out, the chip is only the face: the Sign in with Microsoft button beside it
-        // says it once, and the page tabs keep their room.
-        let signed_in = face.is_some() && !tight;
+        // Show the active player's name (Microsoft or offline) unless the top bar is tight.
+        let show_label = !name.is_empty() && !tight;
         let chip =
             div()
                 .id("account")
@@ -1018,7 +1017,7 @@ impl Launcher {
                     self.profile_heads
                         .draw(face.as_deref(), 26., 7., self.scale, &t),
                 )
-                .children(signed_in.then(|| {
+                .children(show_label.then(|| {
                     div()
                         .flex()
                         .flex_col()
@@ -1217,7 +1216,7 @@ impl Launcher {
         }
         let t = self.theme;
         let soft = self.look.accent_soft;
-        let now = self.accounts.selected().map(|a| a.uuid.clone());
+        let now = self.accounts.player();
         let mut menu = ui::drop_in("account-menu", ui::popover(250.))
             .id("account-menu")
             .occlude()
@@ -1226,9 +1225,9 @@ impl Launcher {
                 this.menu_closed_at = Some(event.position);
                 cx.notify();
             }));
-        for (i, row) in self.players().into_iter().enumerate() {
-            let chosen = Some(&row.uuid) == now.as_ref();
-            let who = row.uuid;
+        for (i, row) in self.switch_players().into_iter().enumerate() {
+            let chosen = row.player == now;
+            let who = row.player;
             let id = SharedString::from(format!("account-pick-{i}"));
             menu = menu.child(keyboard(
                 track_hover(
@@ -1248,7 +1247,7 @@ impl Launcher {
                                 .relative()
                                 .size(px(30.))
                                 .child(self.profile_heads.draw(
-                                    Some(who.as_str()),
+                                    row.uuid.as_deref(),
                                     30.,
                                     8.,
                                     self.scale,
@@ -1278,7 +1277,7 @@ impl Launcher {
                             d.child(ui::icon("tick-02", 16., ui::color(soft)).relative())
                         })
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.play_as(&who);
+                            this.play_as_player(who.clone());
                             cx.notify();
                         })),
                     id,

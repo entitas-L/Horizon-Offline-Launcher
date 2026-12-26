@@ -52,6 +52,7 @@ pub(crate) fn command(
     };
     if let Some(account::GameSession {
         file,
+        name,
         offline,
         env,
         recheck,
@@ -61,6 +62,8 @@ pub(crate) fn command(
         found.recheck = recheck;
         if let Some(file) = file {
             cmd.arg("--session-file").arg(file);
+        } else if let Some(name) = name {
+            cmd.arg("--name").arg(name);
         }
         cmd.envs(env);
         // Still play, offline, and say why.

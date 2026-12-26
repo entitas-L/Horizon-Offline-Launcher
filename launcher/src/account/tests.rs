@@ -891,7 +891,7 @@ fn the_owner_gate_trusts_this_launch_when_the_save_fails() {
 }
 
 #[test]
-fn files_from_launchers_with_offline_names_load_and_lose_them_on_save() {
+fn files_from_launchers_with_offline_names_load_and_keep_them_on_save() {
     let dir = std::env::temp_dir().join(format!("horizon-old-offline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("skins")).unwrap();
@@ -907,21 +907,20 @@ fn files_from_launchers_with_offline_names_load_and_lose_them_on_save() {
     for file in ["builder_1.png", "builder_1.cape.png"] {
         std::fs::write(dir.join("skins").join(file), b"png").unwrap();
     }
-    let mut accounts = Accounts::load_from(&path);
+    let accounts = Accounts::load_from(&path);
     assert_eq!(accounts.accounts, vec![notch()]);
     assert!(accounts.selected().is_none());
-    // The account plays, and the save drops the names, their looks and their files.
-    let (_, ep) = mock(|_| {});
-    let pass = launch_for_game(&ep, Some("test-client"), &store, &mut accounts).unwrap();
-    assert_eq!(pass.session.unwrap().0.uuid, UUID);
+    assert_eq!(accounts.offline, vec!["Builder_1"]);
+    assert_eq!(accounts.offline_selected.as_deref(), Some("Builder_1"));
+    assert_eq!(accounts.name_arg(), Some("Builder_1"));
+    assert!(accounts.look("Builder_1").skin);
+    assert!(accounts.look("Builder_1").cape);
     accounts.save_to(&path).unwrap();
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        saved,
-        serde_json::json!({ "accounts": accounts.accounts, "selected": UUID })
-    );
-    assert!(!dir.join("skins").exists());
+    let reloaded = Accounts::load_from(&path);
+    assert_eq!(reloaded.offline, vec!["Builder_1"]);
+    assert_eq!(reloaded.offline_selected.as_deref(), Some("Builder_1"));
+    assert!(dir.join("skins/builder_1.png").is_file());
+    assert!(dir.join("skins/builder_1.cape.png").is_file());
     // The developer option of 0.2.58 reads as nothing and is not written back.
     let settings = crate::backend::Settings::parse(r#"{"dev_offline": true, "keep_versions": 3}"#);
     let saved = serde_json::to_value(&settings).unwrap();

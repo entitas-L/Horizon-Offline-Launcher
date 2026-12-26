@@ -223,8 +223,8 @@ impl Launcher {
                     } = *found;
                     self.registry_after_exit |= registry_after_exit;
                     if let Some(owner) = owner {
-                        self.owner = Some(owner);
-                        self.owner_screen_open |= !owner;
+                        self.owner = Some(account::GATE_OPEN || owner);
+                        self.owner_screen_open |= !account::GATE_OPEN && !owner;
                         self.accounts = Accounts::load();
                     }
                     self.client_error = notice;

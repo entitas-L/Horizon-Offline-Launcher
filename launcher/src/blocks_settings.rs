@@ -837,7 +837,9 @@ impl Launcher {
     /// rows are numbered from 01; returns them and how many there are.
     pub(crate) fn account_rows(&mut self, cx: &mut Context<Self>) -> (Div, usize) {
         let t = self.theme;
-        let (mut rows, mut n) = self.microsoft_rows(cx);
+        let (mut rows, n) = self.microsoft_rows(cx);
+        let (offline, mut n) = self.offline_rows(n, cx);
+        rows = rows.child(offline);
         n += 1;
         let (title, detail, action) = self.sign_in_parts(cx);
         rows = rows.child(index_row(
@@ -933,7 +935,7 @@ impl Launcher {
                             account::session::Phase::SigningOut,
                         ));
                         let result = Accounts::sign_out(account::store(), &uuid)
-                            .map(|accounts| accounts.has_owner(account::store()));
+                            .map(|accounts| account::GATE_OPEN || accounts.has_owner(account::store()));
                         let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
                     });
                     cx.notify();

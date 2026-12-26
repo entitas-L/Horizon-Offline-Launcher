@@ -7,7 +7,7 @@ use crate::{rain, scene, sky, Launcher};
 use gpui::{div, prelude::*, Context, Entity, Hsla, IntoElement, Render, Window};
 
 /// What is behind the launcher, as its last frame asked for.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone)]
 pub struct Back {
     /// Behind everything, where the sky leaves gaps.
     pub side: Hsla,
@@ -16,6 +16,22 @@ pub struct Back {
     pub rains: bool,
     /// The sunset dimmed behind the work, away from Home.
     pub dim: bool,
+    /// A player-chosen custom Home background picture in Glass mode, with its dark scrim opacity.
+    pub custom: Option<(std::sync::Arc<gpui::RenderImage>, f32)>,
+}
+
+impl PartialEq for Back {
+    fn eq(&self, other: &Self) -> bool {
+        self.side == other.side
+            && self.sunset == other.sunset
+            && self.rains == other.rains
+            && self.dim == other.dim
+            && match (&self.custom, &other.custom) {
+                (Some((a, sa)), Some((b, sb))) => std::sync::Arc::ptr_eq(a, b) && sa == sb,
+                (None, None) => true,
+                _ => false,
+            }
+    }
 }
 
 pub struct Backdrop {
@@ -41,7 +57,7 @@ impl Backdrop {
 
     /// Called from the launcher's frame: draws again only when something changed.
     pub fn set(&mut self, back: Back, cx: &mut Context<Self>) {
-        if self.back != Some(back) {
+        if self.back.as_ref() != Some(&back) {
             self.back = Some(back);
             cx.notify();
         }
@@ -51,11 +67,30 @@ impl Backdrop {
 impl Render for Backdrop {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let mut back = div().absolute().top_0().left_0().size_full();
-        let Some(b) = self.back else {
+        let Some(b) = self.back.as_ref() else {
             return back;
         };
         back = back.bg(b.side);
-        back = if b.sunset {
+        back = if let Some((image, scrim)) = b.custom.clone() {
+            back.child(
+                gpui::img(image)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .object_fit(gpui::ObjectFit::Cover),
+            )
+            .when(scrim > 0., |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .bg(gpui::black().opacity(scrim)),
+                )
+            })
+        } else if b.sunset {
             back.child(self.scene.clone())
         } else {
             back.child(self.sky.clone())

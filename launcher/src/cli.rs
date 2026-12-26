@@ -2237,14 +2237,20 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                         "selected": accounts.selected.as_ref() == Some(&a.uuid),
                         "authentication": account::session::status(account::store(), &a.uuid),
                     })).collect::<Vec<_>>(),
+                    "offline": accounts.offline,
+                    "offline_selected": accounts.offline_selected,
                     "sign_in_configured": account::client_id().is_some(),
-                    "owner": accounts.has_owner(account::store()),
+                    "owner": account::GATE_OPEN || accounts.has_owner(account::store()),
                 }));
-            } else if accounts.accounts.is_empty() {
-                println!(
-                    "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
-                     Edition: horizon-launcher account sign-in"
-                );
+            } else if accounts.accounts.is_empty() && accounts.offline.is_empty() {
+                if account::GATE_OPEN {
+                    println!("No Microsoft account signed in. Playing offline.");
+                } else {
+                    println!(
+                        "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
+                         Edition: horizon-launcher account sign-in"
+                    );
+                }
             } else {
                 for a in &accounts.accounts {
                     let mark = if accounts.selected.as_ref() == Some(&a.uuid) {
@@ -2260,7 +2266,17 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
                     };
                     println!("{mark} {}  {}  {}{why}", a.name, a.uuid, status.label());
                 }
-                if !accounts.has_owner(account::store()) {
+                for name in &accounts.offline {
+                    let mark = if accounts.selected().is_none()
+                        && accounts.offline_selected.as_deref() == Some(name.as_str())
+                    {
+                        "*"
+                    } else {
+                        " "
+                    };
+                    println!("{mark} {name}  offline");
+                }
+                if !account::GATE_OPEN && !accounts.has_owner(account::store()) {
                     println!(
                         "{} {}",
                         account::NoOwner::default(),

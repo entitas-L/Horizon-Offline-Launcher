@@ -194,10 +194,17 @@ mod tests {
         if let Ok(tag) = std::env::var("OFFLINE_GATE_TEST_TAG") {
             assert!(!enabled(&tag));
             let error = crate::backend::client_as(&tag, None).unwrap_err();
-            assert!(
-                error.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
-                "{error}"
-            );
+            if crate::account::GATE_OPEN {
+                assert!(
+                    !error.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
+                    "{error}"
+                );
+            } else {
+                assert!(
+                    error.contains(crate::i18n::tr(crate::backend::SIGN_IN_HINT)),
+                    "{error}"
+                );
+            }
             return;
         }
         for (tag, opt_in) in [

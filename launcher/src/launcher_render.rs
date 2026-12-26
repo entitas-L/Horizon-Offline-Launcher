@@ -29,11 +29,12 @@ impl Render for Launcher {
             .then(|| horizon_theme::glass::mix_oklab(self.look.accent, 0x767676, 0.58));
         let blur = self.look.blur;
         let performance = self.settings.performance();
+        let custom_bg_path = self.theme.glass.then(|| self.home_background()).flatten();
         // Performance mode's plates are solid: no glass, no blur, nothing sampled from the scene.
-        // So are an OLED theme's, over its own black sky.
+        // So are an OLED theme's, over its own black sky (unless a custom photo is set).
         let sunset = self.theme.glass && self.theme.dark && self.theme.scene;
         glass::set_plain(
-            performance || (self.theme.dark && !self.theme.scene),
+            performance || (self.theme.dark && !self.theme.scene && custom_bg_path.is_none()),
             self.theme.edge,
         );
         // A frame per wheel notch's step is what Performance mode saves: notches jump there.
@@ -105,7 +106,65 @@ impl Render for Launcher {
             self.wardrobe_marks.free_replaced(window);
             self.shop.free_replaced(window);
         }
-        let painted = (!sunset).then(|| {
+        let custom_bg_scrim = if self.theme.dark { 0.28 } else { 0.0 };
+        let custom_bg_image = custom_bg_path.as_ref().and_then(|path| {
+            let side = picture_cache::Look::Fit(self.window_side());
+            self.picture(path, side, cx)
+        });
+        if let Some(path) = custom_bg_path
+            .as_ref()
+            .filter(|_| self.theme.dark && !performance)
+        {
+            let vw = f32::from(size.width).max(1.);
+            let vh = f32::from(size.height).max(1.);
+            let key = (
+                path.clone(),
+                vw.round() as u32,
+                vh.round() as u32,
+                (blur * 10.).round() as u32,
+            );
+            if self.custom_backdrop_for.as_ref() != Some(&key) && !self.custom_backdrop_building {
+                self.custom_backdrop_building = true;
+                let build_path = path.clone();
+                let build_key = key.clone();
+                let task = cx.background_executor().spawn(async move {
+                    let image = horizon_launcher::pictures::load_fitted(&build_path, 2048).ok()?;
+                    Some(scene::Backdrop::from_image(
+                        image,
+                        vw as f64,
+                        vh as f64,
+                        blur as f64,
+                        custom_bg_scrim as f64,
+                        false,
+                    ))
+                });
+                cx.spawn(async move |this, cx| {
+                    let built = task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.custom_backdrop_building = false;
+                        if this.home_background().as_ref() == Some(&build_key.0)
+                            && this.theme.glass
+                            && this.theme.dark
+                            && !this.settings.performance()
+                        {
+                            if let Some(backdrop) = built {
+                                glass::set_custom_backdrop(backdrop);
+                                this.custom_backdrop_for = Some(build_key);
+                                cx.notify();
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
+        } else {
+            self.custom_backdrop_for = None;
+            if glass::clear_custom_backdrop() {
+                self.scene
+                    .update(cx, |scene, cx| scene.invalidate_backdrop(cx));
+            }
+        }
+        let painted = (!sunset && custom_bg_image.is_none()).then(|| {
             let (night, size) = (t.night, (size.width.into(), size.height.into()));
             // A new blur, size or theme is blurred on a worker; the plates keep the last one
             // until it is ready, so dragging Blur never holds a frame.
@@ -138,11 +197,13 @@ impl Render for Launcher {
                 side: t.side,
                 sunset,
                 rains,
-                // The sunset is Home's scenery; elsewhere it is dimmed behind the work.
-                dim: sunset && self.page != Page::Play,
+                // The sunset (or custom Home background) is Home's scenery; elsewhere it is dimmed.
+                dim: (sunset || custom_bg_image.is_some()) && self.page != Page::Play,
+                custom: custom_bg_image.map(|img| (img, custom_bg_scrim)),
             },
         };
-        if self.pushed != Some(pushed) {
+        if self.pushed.as_ref() != Some(&pushed) {
+            let back = pushed.back.clone();
             self.pushed = Some(pushed);
             self.scene.update(cx, |scene, cx| {
                 scene.set_performance(performance, cx);
@@ -154,7 +215,7 @@ impl Render for Launcher {
                 self.sky
                     .update(cx, |sky, cx| sky.set(night, size, scale, keep, cx));
             }
-            self.backdrop.update(cx, |b, cx| b.set(pushed.back, cx));
+            self.backdrop.update(cx, |b, cx| b.set(back, cx));
         }
         // Dark: the glass frame over the scene, grounded on one pane; Light keeps the night one
         // over the dawn.
@@ -425,7 +486,7 @@ impl Render for Launcher {
 }
 
 /// What the launcher's frame hands the views behind it (the scene, the rain, the painted sky).
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Pushed {
     keep: rain::Keep,
     performance: bool,
