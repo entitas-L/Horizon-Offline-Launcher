@@ -31,7 +31,7 @@ jobs:
         with:
           workspaces: launcher
           shared-key: launcher-offline-linux-0.2.134
-          save-always: true
+          cache-on-failure: true
 
       - name: Install Linux libraries
         run: |
