@@ -1,0 +1,88 @@
+name: Build Linux Offline Launcher
+
+on:
+  push:
+    branches:
+      - 'offline/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      HORIZON_LAUNCHER_VERSION: "0.2.134"
+      HORIZON_LAUNCHER_TAG: "launcher@0.2.134"
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+          shared-key: launcher-offline-linux-0.2.134
+
+      - name: Install Linux libraries
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y \
+              libxkbcommon-x11-dev \
+              libwayland-dev \
+              libx11-xcb-dev \
+              libfontconfig-dev \
+              libvulkan-dev \
+              libasound2-dev \
+              libudev-dev \
+              patchelf && break
+            echo "apt-get attempt $attempt failed, retrying..."
+            sleep 5
+          done
+
+      - name: Run launcher tests in scratch home
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d -t horizon-launcher-tests-XXXXXX)
+          trap 'rm -rf "$scratch"' EXIT
+          export HORIZON_LAUNCHER_HOME="$scratch/launcher"
+          export HORIZON_HOME="$scratch/game"
+          export HORIZON_LAUNCHER_LOCATION_FILE="$scratch/location.json"
+          export XDG_DATA_HOME="$scratch/data"
+          export XDG_CONFIG_HOME="$scratch/config"
+          export HORIZON_LAUNCHER_TRASH="$scratch/trash"
+          export HORIZON_LAUNCHER_CLIPBOARD="$scratch/clipboard"
+          export HORIZON_LAUNCHER_DESKTOP="$scratch/desktop"
+          export HORIZON_LAUNCHER_NO_SELF_UPDATE=1
+          export HORIZON_NO_AUDIO=1
+          cargo test --release --locked --manifest-path scenery/Cargo.toml
+          cargo test --release --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Verify version and package
+        run: |
+          set -euo pipefail
+          out=$(./target/release/horizon-launcher --version)
+          echo "$out"
+          [[ "$out" == "horizon-launcher ${HORIZON_LAUNCHER_VERSION}" ]] || {
+            echo "::error::expected horizon-launcher ${HORIZON_LAUNCHER_VERSION}, got $out"
+            exit 1
+          }
+          tar -C target/release -czf horizon-launcher-linux-x86_64.tar.gz horizon-launcher
+          sha256sum horizon-launcher-linux-x86_64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-launcher-linux-x86_64
+          path: launcher/horizon-launcher-linux-x86_64.tar.gz
+          retention-days: 7
